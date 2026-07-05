@@ -1,0 +1,11 @@
+{
+	"description": "silent data corruption detector for personal backups",
+	"license": "MIT",
+	"authors": [
+		"retucio"
+	],
+	"copyright": "Copyright © 2026, retucio",
+	"name": "bitrot",
+	"targetType": "executable",
+	"targetPath": "build"
+}
