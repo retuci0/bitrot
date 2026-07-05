@@ -7,7 +7,7 @@
     file's hash, size, and mtime; on a later run, if size+mtime are
     UNCHANGED but the hash differs, the file corrupted silently on
     disk with no legitimate write ever happening - that's bit rot
- 
+
     important: store the state file on a DIFFERENT drive than the one
     you're scanning. if the state file lives on the same failing
     drive, corruption could damage your trust anchor right along with
@@ -16,10 +16,12 @@
     see `printUsage()` or run with --help for usage.
 +/
 
+import args;
 import files;
 import json;
 
-import std.file;import std.path : buildPath;
+import std.file;
+import std.path : buildPath;
 import std.json;
 import std.getopt;
 import std.exception : enforce;
@@ -29,22 +31,9 @@ import std.string : toLower;
 import std.stdio;
 
 
-enum Arg { BASELINE, CHECK, USER_IS_DUMBASS }
-
-struct Args {
-    Arg what;
-    string dir;
-    string statePath;
-    bool printUnchanged;
-    bool printMissing;
-    bool printModified;
-    bool printAdded;
-    bool doUpdate;
-}
-
 int doBaseline(string dir, Args args) {
     writeln("scanning " ~ dir ~ " ...");
-    auto entries = scanDirectory(dir);
+    auto entries = scanDirectory(dir, args);
     saveState(entries, args.statePath);
     writeln("baseline saved: ", entries.length, " files -> ", args.statePath);
     return 0;  // proper error handling will be added in the future, probably
@@ -53,11 +42,16 @@ int doBaseline(string dir, Args args) {
 int doCheck(string dir, Args args) {
     auto baseline = loadState(args.statePath);
     writeln("scanning " ~ dir ~ " ...");
-    auto current = scanDirectory(dir);
+    auto current = scanDirectory(dir, args);
 
     string[] corrupted, missing, modified, added, unchanged;
 
     foreach (path, base; baseline) {
+        if (isIgnored(path, args.ignorePaths)) {
+            if (args.verbose) writeln("ignored: " ~ path);
+            continue;
+        }
+
         auto currPtr = path in current;
         if (currPtr is null) {
             missing ~= path;
@@ -65,14 +59,18 @@ int doCheck(string dir, Args args) {
         }
 
         auto curr = *currPtr;
+        if (args.verbose) writeln("current: " ~ curr.path);
         if (curr.size == base.size && curr.mtime == base.mtime) {
             if (curr.hash != base.hash) {
                 corrupted ~= path;
+                if (args.verbose) writeln(path ~ " IS CORRUPTED");
             } else {
                 unchanged ~= path;
+                if (args.verbose) writeln(path ~ " is unchanged");
             }
         } else {
             modified ~= path;
+            if (args.verbose) writeln(path ~ " is modified");
         }
     }
 
@@ -135,9 +133,9 @@ int doCheck(string dir, Args args) {
 
 void printUsage() {
     writeln("bitrot - silent data corruption detector\n");
-    writeln("  bitrot baseline <dir> (--statePath state.json | -s state.json)");
-    writeln("  bitrot check    <dir> (--statePath state.json | -s state.json ) (--update | -u) 
-               (--printUnchanged | -c) (--printMissing | -m) (--printModified | -d) (--printAdded | -a)"
+    writeln("  bitrot baseline <dir> (--statePath state.json | -s state.json) (--ignore <dir> | -i <dir>) (-v | --verbose)");
+    writeln("  bitrot check    <dir> (--statePath state.json | -s state.json) (--update | -u) (--ignore <dir> | -i <dir>)
+               (--printUnchanged | -c) (--printMissing | -m) (--printModified | -d) (--printAdded | -a) (-v | --verbose)"
     );
 }
 
@@ -148,8 +146,8 @@ int main(string[] argsStrArr) {
     }
 
     Args args;
-    args.what = argsStrArr[1].toLower() == "baseline" 
-                        ? Arg.BASELINE : argsStrArr[1].toLower == "check" 
+    args.what = argsStrArr[1].toLower() == "baseline"
+                        ? Arg.BASELINE : argsStrArr[1].toLower == "check"
                             ? Arg.CHECK : Arg.USER_IS_DUMBASS;
 
     auto dir = argsStrArr[2];
@@ -160,6 +158,10 @@ int main(string[] argsStrArr) {
     auto opts = getopt(rest,
         "s", "path to the state file (default=<dir>/.bitrotstate.json)", &args.statePath,
         "statePath", "path to the state file (default=<dir>/.bitrotstate.json)", &args.statePath,
+        "i", "paths to ignore", &args.ignorePaths,
+        "ignore", "paths to ignore", &args.ignorePaths,
+        "v", "verbose logging", &args.verbose,
+        "verbose", "verbose logging", &args.verbose,
         "u", "adopt legitimate changes/new files into the baseline", &args.doUpdate,
         "update", "adopt legitimate changes/new files into the baseline", &args.doUpdate,
         "c", "print unchanged files (just the amount) when using `check`", &args.printUnchanged,
@@ -176,7 +178,13 @@ int main(string[] argsStrArr) {
         return 0;
     }
 
+    // make sure dirs exist
     enforce (exists(dir) && isDir(dir), "not a directory: " ~ dir);
+    if (args.ignorePaths.length) {
+        foreach(p; args.ignorePaths) {
+            enforce(exists(dir), "not a file or directory: " ~ dir);
+        }
+    }
 
     final switch (args.what) {
         case Arg.BASELINE:

@@ -1,7 +1,10 @@
 module files;
 
+import args;
+
 import std.file;
-import std.stdio : File;
+import std.path;
+import std.stdio : File, writeln;
 import std.digest.sha : SHA256, toHexString;
 
 
@@ -10,6 +13,19 @@ struct Entry {
 	ulong size;
 	long mtime;
 	string hash;
+}
+
+bool isIgnored(string path, string[] ignorePaths) {
+    import std.algorithm : canFind;
+    import std.string : startsWith;
+    string absPath = absolutePath(path);
+    foreach (ip; ignorePaths) {
+        string absIgnore = absolutePath(ip);
+        if (absPath.startsWith(absIgnore) || absPath == absIgnore) {
+            return true;
+        }
+    }
+    return false;
 }
 
 string hashFile(string path) {
@@ -25,10 +41,15 @@ string hashFile(string path) {
     return toHexString(sha.finish()).idup;
 }
 
-Entry[string] scanDirectory(string dir) {
+Entry[string] scanDirectory(string dir, Args args) {
     Entry[string] result;
     foreach (DirEntry de; dirEntries(dir, SpanMode.breadth)) {
         if (!de.isFile) continue;
+        if (isIgnored(de.name, args.ignorePaths)) {
+            if (args.verbose) writeln("ignored: " ~ de.name);
+            continue;
+        }
+        if (args.verbose) writeln("current: " ~ de.name);
         Entry e;
         e.path = de.name;
         e.size = de.size;
@@ -38,4 +59,3 @@ Entry[string] scanDirectory(string dir) {
     }
     return result;
 }
-

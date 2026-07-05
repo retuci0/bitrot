@@ -17,3 +17,4 @@ bitrot-test-*
 *.lst
 build/
 todo.txt
+test/
